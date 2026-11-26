@@ -13,12 +13,12 @@ development tooling use Node.js 24 or newer.
 
 ## Installation
 
-After the package has been published, install `@dopost/n8n-nodes-dopost` through
-**Settings → Community Nodes → Install** on self-hosted n8n. Availability in
-the n8n Cloud node panel requires separate verification by n8n; this package
-does not claim verified status.
+On self-hosted n8n, go to **Settings → Community Nodes → Install** and enter
+`@dopost/n8n-nodes-dopost`. The package is available on
+[npm](https://www.npmjs.com/package/@dopost/n8n-nodes-dopost). Installation
+through the n8n Cloud node panel requires n8n verification.
 
-See [installing community nodes](https://docs.n8n.io/integrations/community-nodes/installation/).
+See [installing community nodes](https://docs.n8n.io/integrations/community-nodes/installation-and-management/gui-installation).
 
 ## Credentials
 
@@ -129,7 +129,6 @@ access. Automatic workflow retries on publishing operations can create duplicate
 ## Development
 
 ```bash
-cd n8n
 npm ci
 npm run lint
 npm test
@@ -147,16 +146,6 @@ terminal open and use the editor URL printed when startup finishes. Use
 `npm run dev -- --external-n8n` to watch builds without starting n8n; an existing
 instance must be configured separately to load those builds.
 Offline tests do not make requests to Dopost or publish posts.
-
-## Releases
-
-GitHub Actions publishes the existing npm package from version tags such as
-\`n8n-v1.1.1\` using npm Trusted Publishing with provenance. Configure the npm
-package to trust \`dopost-co/n8n-nodes-dopost\` and \`n8n-publish.yml\`.
-
-After CI passes on \`main\`, push a tag matching the version in \`package.json\`.
-Once npm has published the version, request verification through the
-[n8n Creator Portal](https://creators.n8n.io/nodes).
 
 ## License
 
