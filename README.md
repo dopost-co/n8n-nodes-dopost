@@ -58,20 +58,29 @@ or access tokens into workflow parameters.
 - **Account → Get Many:** list active social accounts, optionally filtered by
   workspace, platform, or username search.
 - **Workspace → Get Many:** list accessible workspaces.
-- **Post → Create:** publish immediately or schedule a future post, with text,
-  public media URLs, platform options, optional replies, and threads.
+- **Post → Create** publishes immediately, schedules a future post, or saves a draft.
+  Choose one account or a group of up to 20 accounts in the same workspace.
+  Group items can override shared text, media, platform options, replies, and threads.
 - **Post → Get / Get Many:** check publishing status or list posts, with
   cursor pagination and an optional status filter.
 - **Post → Reschedule:** change the publication date of a pending post.
 - **Post → Delete:** delete a draft or pending post and cancel its schedule.
   This does not remove an already published post from a social network.
-- **Analytics → Get Overview:** retrieve the API's aggregate metrics,
-  comparisons, availability metadata, and optional daily time series. Select
-  a workspace if your credential can access more than one.
+- **Analytics** offers overview, Google Business search terms, post performance,
+  content insights, and audience breakdowns. Select a workspace for workspace-level
+  queries when you have access to more than one.
+- **Recurring Post** creates, lists, and updates automatic publishing series.
+- **X Community** lists, adds, and removes saved Communities for an X account.
+  In **Post → Create**, pass a saved `communityName` or a `communityId` in Platform Options.
+- **Platform → Get Limits** returns the publishing limits for a platform.
+- **Media** uploads input binary data, lists uploaded files, and deletes files by ID.
+  Choose **Media Library** or **Post Attachment** when uploading.
+- **Download** lists available formats or prepares a temporary MP4 or MP3 URL
+  for public YouTube, Instagram, and TikTok media. No Dopost credentials are required.
 
 Accounts and workspaces can be selected from a searchable list or entered
 by ID. List operations return one n8n item per result and preserve input item
-links. Analytics returns one complete overview object.
+links. Analytics returns the API result with its metrics, metadata, and pagination when available.
 For post queries, choose simplified output, the complete response, or selected
 fields (always including the post ID). The node can also be used as an AI tool.
 
@@ -103,22 +112,23 @@ Platform-specific fields and media limits still apply. See the
 
 ## Limitations and errors
 
-Creation returns `processing` for immediate posts or `scheduled` for future
-posts. Publication is confirmed when the post reaches `PUBLISHED`. Poll **Post → Get** with `postId`, not `jobId`, for the
-final status. Re-running Create can create another post: it is not idempotent.
+Creation returns `processing` for immediate posts, `scheduled` for future
+posts, or `draft` for saved drafts. Publication is confirmed when the post reaches
+`PUBLISHED`. Check **Post → Get** using the individual `postId`.
+Re-running Create can create duplicate posts.
 
 External post attachments must use public HTTPS URLs. Dopost imports them into
 its storage before accepting the post for publishing or scheduling, outside
 the Media library quota. Paid-plan post
 attachments allow up to 500 MB, subject to smaller platform limits. Size and
-format are checked from the actual bytes; `413` means oversized media and `415`
-means an invalid or unsupported file. Publishing allows up to five minutes for
-media preparation; other requests retain a 30-second timeout. The node surfaces
-API errors without retrying publication automatically.
+format are checked from the actual bytes. An HTTP `413` indicates oversized
+media. An HTTP `415` indicates an invalid or unsupported file. Publication,
+recurring post writes, and media uploads can take up to five minutes per request.
+The node surfaces API errors and leaves retries to the workflow.
 
-Local files, binary uploads, recurring series, and trigger nodes are not
-included in this version. The node has no standalone Media upload operation;
-`purpose` applies to the REST/MCP upload flow. Analytics
+To upload a local file, read it into an n8n binary field in a preceding node.
+**Media → Upload** requests a temporary storage URL, uploads the binary file,
+and returns its public URL after Dopost verifies the upload. Analytics
 availability and history depend on the plan and social platform.
 
 The API rate limit is 60 requests per minute per credential. Large paginated

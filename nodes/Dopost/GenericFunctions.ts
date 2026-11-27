@@ -29,7 +29,13 @@ export async function dopostRequest(
 				...(body === undefined ? {} : { body }),
 				json: true,
 				// Publishing imports external attachments before returning acceptance.
-				timeout: method === 'POST' && path === '/post/publish' ? 300000 : 30000,
+				timeout:
+					method !== 'GET' &&
+					(path === '/post/publish' ||
+						path.startsWith('/recurring-post') ||
+						path.endsWith('/finalize'))
+						? 300000
+						: 30000,
 			},
 			authentication === 'oAuth2'
 				? { oauth2: { keyToIncludeInAccessTokenHeader: 'x-api-key' } }
@@ -40,8 +46,8 @@ export async function dopostRequest(
 	}
 }
 
-export function idPath(value: string): string {
-	if (!value || /[\\/]|\.\./.test(value))
+export function idPath(value: unknown): string {
+	if (typeof value !== 'string' || !value || /[\\/]|\.\./.test(value))
 		throw new Error('Enter a valid ID without slashes or path segments');
 	return encodeURIComponent(value);
 }
@@ -67,21 +73,26 @@ export function jsonParameter(
 	shape: 'array' | 'object',
 ): IDataObject | IDataObject[] {
 	const input = this.getNodeParameter(name, index, shape === 'array' ? '[]' : '{}');
+	return parseJsonParameter.call(this, input, name, shape);
+}
+
+export function parseJsonParameter(
+	this: IExecuteFunctions,
+	input: unknown,
+	name: string,
+	shape: 'array' | 'object',
+): IDataObject | IDataObject[] {
 	let value: unknown;
 	try {
 		value = typeof input === 'string' ? JSON.parse(input) : input;
 	} catch {
-		throw new NodeOperationError(this.getNode(), `Enter valid JSON in '${name}'`, {
-			itemIndex: index,
-		});
+		throw new NodeOperationError(this.getNode(), `Enter valid JSON in '${name}'`);
 	}
 	if (
 		!value ||
 		(shape === 'array' ? !Array.isArray(value) : typeof value !== 'object' || Array.isArray(value))
 	) {
-		throw new NodeOperationError(this.getNode(), `'${name}' must be a JSON ${shape}`, {
-			itemIndex: index,
-		});
+		throw new NodeOperationError(this.getNode(), `'${name}' must be a JSON ${shape}`);
 	}
 	return value as IDataObject | IDataObject[];
 }
@@ -105,23 +116,26 @@ export function futureDate(this: IExecuteFunctions, value: string, index: number
 	return date.toISOString();
 }
 
-export async function listPosts(
+export async function listPages(
 	this: IExecuteFunctions,
+	path: string,
+	field: string,
 	qs: IDataObject,
 	returnAll: boolean,
 	limit: number,
 ): Promise<IDataObject[]> {
-	const posts: IDataObject[] = [];
+	if (!Number.isInteger(limit) || limit < 1) throw new Error('Limit must be a positive integer');
+	const items: IDataObject[] = [];
 	const cursors = new Set<string>();
 	let cursor: string | undefined;
 	do {
-		const response = await dopostRequest.call(this, 'GET', '/post', {
+		const response = await dopostRequest.call(this, 'GET', path, {
 			...qs,
-			limit: returnAll ? 100 : Math.min(100, limit - posts.length),
+			limit: returnAll ? 100 : Math.min(100, limit - items.length),
 			...(cursor ? { cursor } : {}),
 		});
-		posts.push(...arrayResponse.call(this, response, 'posts'));
-		if (response.hasMore !== true || (!returnAll && posts.length >= limit)) break;
+		items.push(...arrayResponse.call(this, response, field));
+		if (response.hasMore !== true || (!returnAll && items.length >= limit)) break;
 		const next = response.nextCursor;
 		if (typeof next !== 'string' || !next || cursors.has(next)) {
 			throw new NodeOperationError(this.getNode(), 'Dopost returned an invalid pagination cursor');
@@ -129,7 +143,7 @@ export async function listPosts(
 		cursors.add(next);
 		cursor = next;
 	} while (cursor !== undefined);
-	return returnAll ? posts : posts.slice(0, limit);
+	return returnAll ? items : items.slice(0, limit);
 }
 
 export function simplifyPost(post: IDataObject): IDataObject {
@@ -146,4 +160,22 @@ export function simplifyPost(post: IDataObject): IDataObject {
 		...(postUrl === undefined ? {} : { postUrl }),
 		jobId,
 	};
+}
+
+export async function publicDownloadRequest(
+	this: IExecuteFunctions,
+	body: IDataObject,
+): Promise<IDataObject> {
+	try {
+		return (await this.helpers.httpRequest({
+			method: 'POST',
+			url: 'https://dopost.co/api/v1/public/social-media/downloads',
+			body,
+			json: true,
+			disableFollowRedirect: true,
+			timeout: 30000,
+		})) as IDataObject;
+	} catch (error) {
+		throw new NodeApiError(this.getNode(), error as JsonObject);
+	}
 }

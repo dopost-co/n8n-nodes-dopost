@@ -8,7 +8,7 @@ const { DopostApi } = require('../dist/credentials/DopostApi.credentials.js');
 const { DopostOAuth2Api } = require('../dist/credentials/DopostOAuth2Api.credentials.js');
 const node = new Dopost();
 
-function fixture(parameters, responses = [], { count = 1, continueOnFail = false } = {}) {
+function fixture(parameters, responses = [], { count = 1, continueOnFail = false, binary } = {}) {
 	const requests = [];
 	const context = {
 		getInputData: () => Array.from({ length: count }, () => ({ json: {} })),
@@ -39,6 +39,24 @@ function fixture(parameters, responses = [], { count = 1, continueOnFail = false
 			return options?.extractValue && value && typeof value === 'object' ? value.value : value;
 		},
 		helpers: {
+			assertBinaryData(index, property) {
+				assert.equal(index, 0);
+				assert.equal(property, 'attachment');
+				assert.ok(binary, 'Expected binary input');
+				return { fileName: 'photo.png', mimeType: 'image/png' };
+			},
+			async getBinaryDataBuffer(index, property) {
+				assert.equal(index, 0);
+				assert.equal(property, 'attachment');
+				return binary;
+			},
+			async httpRequest(request) {
+				requests.push({ request });
+				const response = responses.shift();
+				if (response instanceof Error) throw response;
+				assert.ok(response, 'Unexpected extra HTTP request');
+				return response;
+			},
 			async httpRequestWithAuthentication(credential, request, options) {
 				requests.push({ credential, request, options });
 				assert.match(request.url, /^https:\/\/dopost\.co\/api\/v1\//);
@@ -452,4 +470,308 @@ test('Unzoned publishing dates reach the API without using the n8n host timezone
 	);
 	await f.execute();
 	assert.equal(f.requests[0].request.body.publishAt, '2027-01-23T10:00:00');
+});
+
+test('Create saves a draft without requiring content or sending a hidden date', async () => {
+	const accepted = { status: 'draft', postId: 'draft' };
+	const f = fixture(
+		{
+			resource: 'post',
+			operation: 'create',
+			accountId: 'a1',
+			publishingMode: 'draft',
+			publishAt: new Date(Date.now() + 86400000).toISOString(),
+		},
+		[accepted],
+	);
+	assert.deepEqual((await f.execute())[0][0].json, accepted);
+	assert.deepEqual(f.requests[0].request.body, {
+		accountId: 'a1',
+		draft: true,
+		text: '',
+		platformOptions: {},
+	});
+});
+
+test('Create sends one grouped request with shared content and per-account overrides', async () => {
+	const accepted = {
+		status: 'processing',
+		groupId: 'g1',
+		posts: [{ postId: 'p1' }, { postId: 'p2' }],
+	};
+	const posts = [
+		{ accountId: 'a1' },
+		{
+			accountId: 'a2',
+			text: 'Override',
+			media: [],
+			platformOptions: { postType: 'feed' },
+		},
+	];
+	const params = {
+		resource: 'post',
+		operation: 'create',
+		destinations: 'group',
+		publishingMode: 'immediate',
+		text: 'Shared',
+		mediaJson: '["https://example.com/photo.png"]',
+		postsJson: JSON.stringify(posts),
+	};
+	const f = fixture(params, [accepted]);
+	assert.deepEqual((await f.execute())[0][0].json, accepted);
+	assert.equal(f.requests.length, 1);
+	assert.deepEqual(f.requests[0].request.body, {
+		text: 'Shared',
+		media: ['https://example.com/photo.png'],
+		platformOptions: {},
+		posts,
+	});
+	const invalid = fixture({ ...params, postsJson: '[{"accountId":"a1"},{"accountId":"a1"}]' });
+	await assert.rejects(invalid.execute(), /different accounts/);
+	assert.equal(invalid.requests.length, 0);
+});
+
+test('group drafts resolve saved X Community names per account before sending one draft', async () => {
+	const f = fixture(
+		{
+			resource: 'post',
+			operation: 'create',
+			destinations: 'group',
+			publishingMode: 'draft',
+			platformOptionsJson: { communityName: 'Design' },
+			postsJson: [
+				{ accountId: 'a1' },
+				{ accountId: 'a2', platformOptions: { communityId: '200' } },
+			],
+		},
+		[{ communities: [{ communityId: '100', name: 'design' }] }, { status: 'draft' }],
+	);
+	await f.execute();
+	assert.match(f.requests[0].request.url, /\/social\/accounts\/a1\/x-communities$/);
+	assert.deepEqual(f.requests[1].request.body, {
+		text: '',
+		draft: true,
+		posts: [
+			{ accountId: 'a1', platformOptions: { communityId: '100' } },
+			{ accountId: 'a2', platformOptions: { communityId: '200' } },
+		],
+	});
+});
+
+test('new analytics operations return full responses and pass the selected scope and dates', async () => {
+	const cases = [
+		[{ operation: 'getPostPerformance', postId: 'p1' }, 'posts/p1', {}],
+		[
+			{
+				operation: 'getPostPerformanceList',
+				days: 7,
+				workspaceId: 'w1',
+				analyticsOptions: { cursor: 'next', limit: 10, sortBy: 'reach' },
+			},
+			'posts',
+			{ workspaceId: 'w1', days: 7, cursor: 'next', limit: 10, sortBy: 'reach' },
+		],
+		[
+			{
+				operation: 'getContentInsights',
+				days: 30,
+				analyticsOptions: { startDate: '2026-01-01', endDate: '2026-01-07' },
+			},
+			'insights',
+			{ startDate: '2026-01-01', endDate: '2026-01-07' },
+		],
+		[
+			{
+				operation: 'getAudience',
+				days: 14,
+				accountId: 'a1',
+				analyticsOptions: { dimension: 'country' },
+			},
+			'audience',
+			{ accountId: 'a1', days: 14, dimension: 'country' },
+		],
+	];
+	for (const [params, path, qs] of cases) {
+		const result = { meta: { asOf: 'today' } };
+		const f = fixture({ resource: 'analytics', ...params }, [result]);
+		assert.deepEqual((await f.execute())[0][0].json, result);
+		assert.equal(f.requests[0].request.url, `https://dopost.co/api/v1/analytics/${path}`);
+		assert.deepEqual(f.requests[0].request.qs, qs);
+	}
+});
+
+test('recurring operations preserve cadence and update only the selected fields', async () => {
+	const startsAt = new Date(Date.now() + 86400000).toISOString();
+	const created = fixture(
+		{
+			resource: 'recurringPost',
+			operation: 'create',
+			accountId: 'a1',
+			startsAt,
+			recurrenceJson: '{"frequency":"WEEKLY","weekdays":[2]}',
+			recurringOptions: { text: 'Weekly update', mediaJson: '["https://example.com/photo.png"]' },
+		},
+		[{ id: 'r1' }],
+	);
+	await created.execute();
+	assert.deepEqual(created.requests[0].request.body, {
+		accountId: 'a1',
+		startsAt,
+		recurrence: { frequency: 'WEEKLY', weekdays: [2] },
+		text: 'Weekly update',
+		media: ['https://example.com/photo.png'],
+	});
+
+	const updated = fixture(
+		{
+			resource: 'recurringPost',
+			operation: 'update',
+			recurringPostId: 'r1',
+			startsAt,
+			recurringOptions: { mediaJson: '[]' },
+		},
+		[{ id: 'r1' }],
+	);
+	await updated.execute();
+	assert.equal(updated.requests[0].request.method, 'PATCH');
+	assert.match(updated.requests[0].request.url, /\/recurring-post\/r1$/);
+	assert.deepEqual(updated.requests[0].request.body, { startsAt, recurrence: {}, media: [] });
+
+	const listed = fixture(
+		{
+			resource: 'recurringPost',
+			operation: 'list',
+			workspaceId: 'w1',
+			recurringStatus: 'PAUSED',
+		},
+		[{ recurringPosts: [{ id: 'r1' }] }],
+	);
+	assert.deepEqual((await listed.execute())[0][0].json, { id: 'r1' });
+	assert.deepEqual(listed.requests[0].request.qs, { workspaceId: 'w1', status: 'PAUSED' });
+});
+
+test('lists and manages saved X Communities and fetches platform limits', async () => {
+	const cases = [
+		[{ operation: 'list' }, 'GET', undefined, { communities: [{ name: 'Design' }] }],
+		[{ operation: 'add', community: '100' }, 'POST', { community: '100' }, { created: true }],
+		[
+			{ operation: 'remove', communityLookup: 'name', communityToRemove: 'Design' },
+			'DELETE',
+			{ communityName: 'Design' },
+			{ removed: true },
+		],
+	];
+	for (const [params, method, body, response] of cases) {
+		const f = fixture({ resource: 'xCommunity', accountId: 'a1', ...params }, [response]);
+		const [items] = await f.execute();
+		assert.deepEqual(items[0].json, method === 'GET' ? response.communities[0] : response);
+		assert.equal(f.requests[0].request.method, method);
+		assert.match(f.requests[0].request.url, /\/social\/accounts\/a1\/x-communities$/);
+		assert.deepEqual(f.requests[0].request.body, body);
+	}
+	const limits = fixture({ resource: 'platform', operation: 'getLimits', platform: 'X' }, [
+		{ platform: 'X' },
+	]);
+	await limits.execute();
+	assert.match(limits.requests[0].request.url, /\/social\/limits\/X$/);
+});
+
+test('media operations paginate the library and delete by media ID', async () => {
+	const listed = fixture(
+		{
+			resource: 'media',
+			operation: 'list',
+			workspaceId: 'w1',
+			returnAll: true,
+		},
+		[
+			{ media: [{ id: 'm1' }], hasMore: true, nextCursor: 'm1' },
+			{ media: [{ id: 'm2' }], hasMore: false },
+		],
+	);
+	assert.equal((await listed.execute())[0].length, 2);
+	assert.deepEqual(listed.requests[1].request.qs, { workspaceId: 'w1', limit: 100, cursor: 'm1' });
+	const deleted = fixture({ resource: 'media', operation: 'delete', mediaId: 'm1' }, [
+		{ deleted: true },
+	]);
+	await deleted.execute();
+	assert.equal(deleted.requests[0].request.method, 'DELETE');
+	assert.match(deleted.requests[0].request.url, /\/media\/m1$/);
+});
+
+test('media upload sends binary without credentials and requires a verified result', async () => {
+	const params = {
+		resource: 'media',
+		operation: 'upload',
+		workspaceId: 'w1',
+		binaryProperty: 'attachment',
+		uploadPurpose: 'post',
+	};
+	const upload = {
+		id: 'm1',
+		uploadUrl: 'https://test.r2.cloudflarestorage.com/photo?signature=test',
+		publicUrl: 'https://cdn.example.com/photo',
+		contentType: 'image/png',
+	};
+	const binary = Buffer.from('test binary');
+	const confirmed = { status: 'READY', sizeInBytes: binary.length, width: 640 };
+	const f = fixture(params, [upload, {}, confirmed], { binary });
+	const [items] = await f.execute();
+	assert.deepEqual(f.requests[0].request.body, {
+		workspaceId: 'w1',
+		fileName: 'photo.png',
+		contentType: 'image/png',
+		sizeInBytes: binary.length,
+		purpose: 'post',
+	});
+	assert.equal(f.requests[1].credential, undefined);
+	assert.deepEqual(f.requests[1].request, {
+		method: 'PUT',
+		url: upload.uploadUrl,
+		headers: { 'Content-Type': 'image/png' },
+		body: binary,
+		disableFollowRedirect: true,
+		timeout: 300000,
+	});
+	assert.match(f.requests[2].request.url, /\/media\/m1\/finalize$/);
+	assert.equal(items[0].json.publicUrl, upload.publicUrl);
+	const unverified = fixture(params, [upload, {}, { status: 'PENDING' }], { binary });
+	await assert.rejects(unverified.execute(), /could not verify/);
+	const badDestination = fixture(params, [{ ...upload, uploadUrl: 'https://example.com/file' }], {
+		binary,
+	});
+	await assert.rejects(badDestination.execute(), /invalid storage upload URL/);
+	assert.equal(badDestination.requests.length, 1);
+	const failedUpload = fixture(params, [upload, new Error('Storage unavailable')], { binary });
+	await assert.rejects(failedUpload.execute(), /storage failed/);
+	assert.equal(failedUpload.requests.length, 2);
+});
+
+test('download operations use the public API and select the closest requested format', async () => {
+	const sourceUrl = 'https://www.youtube.com/watch?v=source';
+	const response = {
+		data: {
+			platform: 'youtube',
+			formats: [
+				{ container: 'mp4', height: 480, downloadUrl: 'https://example.com/480' },
+				{ container: 'mp4', height: 720, downloadUrl: 'https://example.com/720' },
+			],
+		},
+	};
+	const lookup = fixture({ resource: 'download', operation: 'getOptions', sourceUrl }, [response]);
+	assert.deepEqual((await lookup.execute())[0][0].json, response);
+	assert.deepEqual(lookup.requests[0].request.body, { url: sourceUrl, mode: 'both' });
+	assert.equal(lookup.requests[0].credential, undefined);
+	const prepared = fixture(
+		{
+			resource: 'download',
+			operation: 'prepare',
+			sourceUrl,
+			downloadFormat: 'mp4',
+			downloadQuality: 700,
+		},
+		[response],
+	);
+	assert.equal((await prepared.execute())[0][0].json.format.height, 720);
+	assert.deepEqual(prepared.requests[0].request.body, { url: sourceUrl, mode: 'video' });
 });

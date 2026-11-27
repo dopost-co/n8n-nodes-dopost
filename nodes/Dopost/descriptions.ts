@@ -1,4 +1,5 @@
 import type { INodeProperties } from 'n8n-workflow';
+import { accountLocator, additionalFields, additionalOperations } from './additionalProperties';
 
 export const properties: INodeProperties[] = [
 	{
@@ -11,6 +12,7 @@ export const properties: INodeProperties[] = [
 			{ name: 'API Key', value: 'apiKey' },
 		],
 		default: 'oAuth2',
+		displayOptions: { hide: { resource: ['download'] } },
 	},
 	{
 		displayName: 'Resource',
@@ -20,8 +22,13 @@ export const properties: INodeProperties[] = [
 		options: [
 			{ name: 'Account', value: 'account' },
 			{ name: 'Analytics', value: 'analytics' },
+			{ name: 'Download', value: 'download' },
+			{ name: 'Media', value: 'media' },
+			{ name: 'Platform', value: 'platform' },
 			{ name: 'Post', value: 'post' },
+			{ name: 'Recurring Post', value: 'recurringPost' },
 			{ name: 'Workspace', value: 'workspace' },
+			{ name: 'X Community', value: 'xCommunity' },
 		],
 		default: 'post',
 	},
@@ -64,6 +71,15 @@ export const properties: INodeProperties[] = [
 		noDataExpression: true,
 		displayOptions: { show: { resource: ['analytics'] } },
 		options: [
+			{ name: 'Get Audience', value: 'getAudience', action: 'Get audience analytics' },
+			{ name: 'Get Content Insights', value: 'getContentInsights', action: 'Get content insights' },
+			{
+				name: 'Get Google Business Search Terms',
+				value: 'getSearchTerms',
+				description:
+					'Get monthly discovery keywords and privacy thresholds for Google Business locations',
+				action: 'Get monthly search terms',
+			},
 			{
 				name: 'Get Overview',
 				value: 'getOverview',
@@ -71,11 +87,14 @@ export const properties: INodeProperties[] = [
 				action: 'Get analytics overview',
 			},
 			{
-				name: 'Get Google Business Search Terms',
-				value: 'getSearchTerms',
-				description:
-					'Get monthly discovery keywords and privacy thresholds for Google Business locations',
-				action: 'Get monthly search terms',
+				name: 'Get Post Performance',
+				value: 'getPostPerformance',
+				action: 'Get performance for a post',
+			},
+			{
+				name: 'List Post Performance',
+				value: 'getPostPerformanceList',
+				action: 'List post performance',
 			},
 		],
 		default: 'getOverview',
@@ -90,7 +109,7 @@ export const properties: INodeProperties[] = [
 			{
 				name: 'Create',
 				value: 'create',
-				description: 'Publish or schedule a post',
+				description: 'Publish, schedule, or save a single post or post group as a draft',
 				action: 'Create post',
 			},
 			{
@@ -120,6 +139,7 @@ export const properties: INodeProperties[] = [
 		],
 		default: 'getMany',
 	},
+	...additionalOperations,
 	{
 		displayName: 'Workspace',
 		name: 'workspaceId',
@@ -129,8 +149,16 @@ export const properties: INodeProperties[] = [
 			'Choose a workspace, or leave empty to use all accessible workspaces. Analytics require a selection when more than one workspace is accessible.',
 		displayOptions: {
 			show: {
-				resource: ['account', 'analytics', 'post'],
-				operation: ['getMany', 'getOverview', 'getSearchTerms'],
+				resource: ['account', 'analytics', 'media', 'post', 'recurringPost'],
+				operation: [
+					'getMany',
+					'getOverview',
+					'getSearchTerms',
+					'getContentInsights',
+					'getPostPerformanceList',
+					'list',
+					'upload',
+				],
 			},
 		},
 		modes: [
@@ -144,22 +172,34 @@ export const properties: INodeProperties[] = [
 		],
 	},
 	{
-		displayName: 'Account',
-		name: 'accountId',
-		type: 'resourceLocator',
-		default: { mode: 'list', value: '' },
-		required: true,
-		description: 'Connected social account that will receive the post',
+		displayName: 'Destinations',
+		name: 'destinations',
+		type: 'options',
+		default: 'single',
 		displayOptions: { show: { resource: ['post'], operation: ['create'] } },
-		modes: [
-			{
-				displayName: 'From List',
-				name: 'list',
-				type: 'list',
-				typeOptions: { searchListMethod: 'searchAccounts', searchable: true },
-			},
-			{ displayName: 'By ID', name: 'id', type: 'string' },
+		options: [
+			{ name: 'Single Account', value: 'single' },
+			{ name: 'Multiple Accounts in One Group', value: 'group' },
 		],
+	},
+	{
+		...accountLocator,
+		displayOptions: {
+			show: { resource: ['post'], operation: ['create'] },
+			hide: { destinations: ['group'] },
+		},
+	},
+	{
+		displayName: 'Group Posts (JSON)',
+		name: 'postsJson',
+		type: 'json',
+		default: '[]',
+		required: true,
+		displayOptions: {
+			show: { resource: ['post'], operation: ['create'], destinations: ['group'] },
+		},
+		description:
+			'Array of 1–20 objects with distinct accountId values in one workspace. Each item can override text, media, platformOptions, replyTo, or thread.',
 	},
 	{
 		displayName: 'Post ID',
@@ -188,6 +228,7 @@ export const properties: INodeProperties[] = [
 		options: [
 			{ name: 'Schedule', value: 'schedule' },
 			{ name: 'Publish Immediately', value: 'immediate' },
+			{ name: 'Save Draft', value: 'draft' },
 		],
 	},
 	{
@@ -268,7 +309,7 @@ export const properties: INodeProperties[] = [
 		type: 'boolean',
 		default: false,
 		displayOptions: {
-			show: { resource: ['account', 'post', 'workspace'], operation: ['getMany'] },
+			show: { resource: ['account', 'media', 'post', 'workspace'], operation: ['getMany', 'list'] },
 		},
 		description: 'Whether to return all results or only up to a given limit',
 	},
@@ -280,8 +321,8 @@ export const properties: INodeProperties[] = [
 		typeOptions: { minValue: 1 },
 		displayOptions: {
 			show: {
-				resource: ['account', 'post', 'workspace'],
-				operation: ['getMany'],
+				resource: ['account', 'media', 'post', 'workspace'],
+				operation: ['getMany', 'list'],
 				returnAll: [false],
 			},
 		},
@@ -358,6 +399,8 @@ export const properties: INodeProperties[] = [
 		options: [
 			{ name: 'Account', value: 'account' },
 			{ name: 'Created At', value: 'createdAt' },
+			{ name: 'Error', value: 'error' },
+			{ name: 'Group ID', value: 'groupId' },
 			{ name: 'Job ID', value: 'jobId' },
 			{ name: 'Media', value: 'media' },
 			{ name: 'Platform', value: 'platform' },
@@ -377,7 +420,10 @@ export const properties: INodeProperties[] = [
 		type: 'number',
 		default: 30,
 		typeOptions: { minValue: 1, maxValue: 732 },
-		displayOptions: { show: { resource: ['analytics'] } },
+		displayOptions: {
+			show: { resource: ['analytics'] },
+			hide: { operation: ['getPostPerformance'] },
+		},
 		description: 'Number of days of analytics to retrieve, subject to your plan history limit',
 	},
 	{
@@ -386,7 +432,10 @@ export const properties: INodeProperties[] = [
 		type: 'collection',
 		default: {},
 		placeholder: 'Add Option',
-		displayOptions: { show: { resource: ['analytics'] } },
+		displayOptions: {
+			show: { resource: ['analytics'] },
+			hide: { operation: ['getPostPerformance'] },
+		},
 		options: [
 			{
 				displayName: 'Account ID',
@@ -394,6 +443,13 @@ export const properties: INodeProperties[] = [
 				type: 'string',
 				default: '',
 				description: 'Restrict analytics to one social account',
+			},
+			{
+				displayName: 'Account IDs',
+				name: 'accountIds',
+				type: 'string',
+				default: '',
+				description: 'Comma-separated account IDs',
 			},
 			{
 				displayName: 'Comparison',
@@ -410,7 +466,28 @@ export const properties: INodeProperties[] = [
 				name: 'cursor',
 				type: 'string',
 				default: '',
-				description: 'Next cursor returned by Search Terms',
+				description: 'Next cursor returned by the previous page',
+			},
+			{
+				displayName: 'Dimension',
+				name: 'dimension',
+				type: 'string',
+				default: '',
+				description: 'Audience dimension, such as country, age, or gender',
+			},
+			{
+				displayName: 'End Date',
+				name: 'endDate',
+				type: 'string',
+				default: '',
+				description: 'End date in YYYY-MM-DD. Provide both dates to override Days.',
+			},
+			{
+				displayName: 'Group ID',
+				name: 'groupId',
+				type: 'string',
+				default: '',
+				description: 'Analytics account group ID',
 			},
 			{
 				displayName: 'Include Series',
@@ -418,6 +495,13 @@ export const properties: INodeProperties[] = [
 				type: 'boolean',
 				default: true,
 				description: 'Whether to include daily time series alongside aggregate metrics',
+			},
+			{
+				displayName: 'Metric',
+				name: 'metric',
+				type: 'string',
+				default: '',
+				description: 'Audience metric, such as followerDemographics',
 			},
 			{
 				displayName: 'Metrics',
@@ -441,6 +525,28 @@ export const properties: INodeProperties[] = [
 				default: '',
 				description: 'Optional API platform identifier, such as GOOGLE_BUSINESS',
 			},
+			{
+				displayName: 'Sort By',
+				name: 'sortBy',
+				type: 'string',
+				default: 'overall',
+				description: 'Post performance metric, such as overall, engagements, reach, or views',
+			},
+			{
+				displayName: 'Start Date',
+				name: 'startDate',
+				type: 'string',
+				default: '',
+				description: 'Start date in YYYY-MM-DD. Provide both dates to override Days.',
+			},
+			{
+				displayName: 'Timeframe',
+				name: 'timeframe',
+				type: 'string',
+				default: '',
+				description: 'Audience snapshot timeframe, such as this_week, this_month, or day',
+			},
 		],
 	},
+	...additionalFields,
 ];

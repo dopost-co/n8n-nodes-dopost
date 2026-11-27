@@ -1,6 +1,6 @@
 {
   "name": "@dopost/n8n-nodes-dopost",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Manage social accounts, publish and schedule posts, and read analytics with Dopost",
   "license": "MIT",
   "homepage": "https://dopost.co",

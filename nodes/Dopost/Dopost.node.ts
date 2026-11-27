@@ -9,14 +9,15 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+import { executeAdditionalOperation, executeAnalytics } from './additionalOperations';
+import { publishPost } from './publishPost';
 import { properties } from './descriptions';
 import {
 	arrayResponse,
 	dopostRequest,
 	futureDate,
 	idPath,
-	jsonParameter,
-	listPosts,
+	listPages,
 	simplifyPost,
 } from './GenericFunctions';
 
@@ -37,12 +38,12 @@ export class Dopost implements INodeType {
 			{
 				name: 'dopostOAuth2Api',
 				required: true,
-				displayOptions: { show: { authentication: ['oAuth2'] } },
+				displayOptions: { show: { authentication: ['oAuth2'] }, hide: { resource: ['download'] } },
 			},
 			{
 				name: 'dopostApi',
 				required: true,
-				displayOptions: { show: { authentication: ['apiKey'] } },
+				displayOptions: { show: { authentication: ['apiKey'] }, hide: { resource: ['download'] } },
 			},
 		],
 		properties,
@@ -101,7 +102,11 @@ export class Dopost implements INodeType {
 					});
 				}
 				const workspaceId =
-					(isList && resource !== 'workspace') || resource === 'analytics'
+					(isList && resource !== 'workspace') ||
+					(resource === 'analytics' &&
+						!['getPostPerformance', 'getAudience'].includes(operation)) ||
+					(resource === 'recurringPost' && operation === 'list') ||
+					(resource === 'media' && ['list', 'upload'].includes(operation))
 						? (this.getNodeParameter('workspaceId', index, '', { extractValue: true }) as string)
 						: '';
 				const workspaceQuery: IDataObject = workspaceId ? { workspaceId } : {};
@@ -124,94 +129,16 @@ export class Dopost implements INodeType {
 						'accounts',
 					);
 					if (!returnAll) result = result.slice(0, limit);
-				} else if (
-					resource === 'analytics' &&
-					['getOverview', 'getSearchTerms'].includes(operation)
-				) {
-					const options = this.getNodeParameter('analyticsOptions', index, {}) as IDataObject;
-					result = [
-						await dopostRequest.call(
-							this,
-							'GET',
-							operation === 'getSearchTerms' ? '/analytics/search-terms' : '/analytics/overview',
-							{
-								...workspaceQuery,
-								days: this.getNodeParameter('days', index),
-								...options,
-							},
-						),
-					];
+				} else if (resource === 'analytics') {
+					result = await executeAnalytics.call(this, operation, index, workspaceQuery);
 				} else if (resource === 'post') {
 					if (operation === 'create') {
-						const accountId = this.getNodeParameter('accountId', index, '', {
-							extractValue: true,
-						}) as string;
-						idPath(accountId);
-						const text = this.getNodeParameter('text', index, '') as string;
-						const media = jsonParameter.call(this, 'mediaJson', index, 'array') as IDataObject[];
-						const platformOptions = jsonParameter.call(
-							this,
-							'platformOptionsJson',
-							index,
-							'object',
-						) as IDataObject;
-						const googleEvent =
-							['event', 'offer'].includes(String(platformOptions.postType)) &&
-							platformOptions.eventTitle &&
-							platformOptions.eventStart &&
-							platformOptions.eventEnd;
-						if (!googleEvent && !text.trim() && media.length === 0)
-							throw new NodeOperationError(this.getNode(), 'Provide post text or media', {
-								itemIndex: index,
-							});
-						if (media.length > 10)
-							throw new NodeOperationError(
-								this.getNode(),
-								'A post can contain at most 10 media items',
-								{ itemIndex: index },
-							);
-						const additional = this.getNodeParameter('additionalFields', index, {}) as IDataObject;
-						const body: IDataObject = {
-							accountId,
-							text,
-							...(media.length ? { media } : {}),
-							platformOptions,
-						};
-						if (additional.timezone) body.timezone = additional.timezone;
-						if (additional.replyTo) body.replyTo = additional.replyTo;
-						if (additional.thread) {
-							let thread: unknown;
-							try {
-								thread =
-									typeof additional.thread === 'string'
-										? JSON.parse(additional.thread)
-										: additional.thread;
-							} catch {
-								throw new NodeOperationError(this.getNode(), 'Enter valid JSON in Thread', {
-									itemIndex: index,
-								});
-							}
-							if (!Array.isArray(thread))
-								throw new NodeOperationError(this.getNode(), 'Thread must be a JSON array', {
-									itemIndex: index,
-								});
-							if (thread.length > 0) body.thread = thread;
-						}
-						const mode = this.getNodeParameter('publishingMode', index) as string;
-						if (mode === 'schedule')
-							body.publishAt = futureDate.call(
-								this,
-								this.getNodeParameter('publishAt', index) as string,
-								index,
-							);
-						else if (mode !== 'immediate')
-							throw new NodeOperationError(this.getNode(), 'Choose a valid publishing mode', {
-								itemIndex: index,
-							});
-						result = [await dopostRequest.call(this, 'POST', '/post/publish', {}, body)];
+						result = [await publishPost.call(this, index)];
 					} else if (operation === 'getMany') {
-						result = await listPosts.call(
+						result = await listPages.call(
 							this,
+							'/post',
+							'posts',
 							{
 								...workspaceQuery,
 								...(this.getNodeParameter('filters', index, {}) as IDataObject),
@@ -261,12 +188,15 @@ export class Dopost implements INodeType {
 							);
 						}
 					}
-				} else
-					throw new NodeOperationError(
-						this.getNode(),
-						'Choose a supported resource and operation',
-						{ itemIndex: index },
+				} else {
+					result = await executeAdditionalOperation.call(
+						this,
+						resource,
+						operation,
+						index,
+						workspaceQuery,
 					);
+				}
 
 				output.push(...result.map((json) => ({ json, pairedItem: { item: index } })));
 			} catch (error) {
