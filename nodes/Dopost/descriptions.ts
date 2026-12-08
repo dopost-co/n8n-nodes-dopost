@@ -1,4 +1,5 @@
 import type { INodeProperties } from 'n8n-workflow';
+import { managementProperties } from './management';
 import { accountLocator, additionalFields, additionalOperations } from './additionalProperties';
 
 export const properties: INodeProperties[] = [
@@ -22,6 +23,8 @@ export const properties: INodeProperties[] = [
 		options: [
 			{ name: 'Account', value: 'account' },
 			{ name: 'Analytics', value: 'analytics' },
+			{ name: 'Automation', value: 'automation' },
+			{ name: 'Bio Page', value: 'bio' },
 			{ name: 'Download', value: 'download' },
 			{ name: 'Media', value: 'media' },
 			{ name: 'Platform', value: 'platform' },
@@ -32,6 +35,7 @@ export const properties: INodeProperties[] = [
 		],
 		default: 'post',
 	},
+	...managementProperties,
 	{
 		displayName: 'Operation',
 		name: 'operation',

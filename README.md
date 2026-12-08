@@ -7,7 +7,7 @@ See the [n8n integration guide](https://dopost.co/docs/api/n8n) for connection
 steps and a publishing workflow, or read it in
 [Spanish](https://dopost.co/es/docs/api/n8n).
 
-Requires n8n **2.42.4 or newer** and a Dopost Creator, Pro or Agency account with API
+Requires n8n **2.42.4 or newer** and a Dopost Creator, Pro, Growth or Agency account with API
 access. A connected social account is required for publishing. Build and
 development tooling use Node.js 24 or newer.
 
@@ -176,3 +176,10 @@ search terms preserve location identity and privacy thresholds and support
 pagination. They use the existing analytics:read scope and do not call Google.
 
 Use Analytics → Get Google Business Search Terms. Platform Options JSON accepts the examples in the guide; use the raw post output for Google options/errors.
+
+## Automation and Bio page
+
+- **Automation** offers templates, eligible accounts and posts, rule details, run outcomes, draft creation and editing, activation and pause. Map the group ID and matching account ID from **Post → Create** into **Automation → Find Post Targets** and check `eligible`. Pass the returned `target.id` to the rule's `scheduledPostIds`. The group ID itself is not a post target.
+- **Bio Page** offers variants, design options, analytics, content edits, gallery imports, and publication. Select the public URL in the dashboard first.
+- For edits and status changes, pass the latest `updatedAt` returned by a read as **Revision**. Use a stable **Idempotency Key** if n8n should be able to retry draft or variant creation.
+- Enable `automations:read` and optionally `automations:write`, or `bio:read` and optionally `bio:write`. Reconnect OAuth if the scopes are missing and select the optional management permissions on the consent screen when offered. A scoped API key is also supported.

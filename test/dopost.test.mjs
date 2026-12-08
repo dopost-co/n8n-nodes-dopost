@@ -775,3 +775,68 @@ test('download operations use the public API and select the closest requested fo
 	assert.equal((await prepared.execute())[0][0].json.format.height, 720);
 	assert.deepEqual(prepared.requests[0].request.body, { url: sourceUrl, mode: 'video' });
 });
+
+test('automation steps map a group to the selected local post and save a retry-safe draft', async () => {
+	const groupId = '72a9ab38-6c69-4793-83d0-01bcde2e93b7';
+	const target = { id: 'local-instagram-post' };
+	const picker = fixture(
+		{
+			resource: 'automation',
+			operation: 'targets',
+			managementAccountId: 'instagram',
+			managementGroupId: groupId,
+			managementWorkspaceId: 'workspace',
+		},
+		[{ data: { eligible: true, target, idField: 'scheduledPostIds' } }],
+	);
+	const [[result]] = await picker.execute();
+	assert.equal(
+		picker.requests[0].request.url,
+		'https://dopost.co/api/v1/automations/accounts/instagram/posts',
+	);
+	assert.deepEqual(picker.requests[0].request.qs, { workspaceId: 'workspace', groupId });
+	assert.deepEqual(result.json.target, target);
+
+	const rule = {
+		name: 'Send the guide',
+		socialAccountId: 'instagram',
+		postScope: 'SPECIFIC',
+		scheduledPostIds: [result.json.target.id],
+		dmMessage: 'Your guide',
+	};
+	const save = fixture(
+		{
+			resource: 'automation',
+			operation: 'create',
+			managementWorkspaceId: 'workspace',
+			managementBodyJson: JSON.stringify(rule),
+			managementKey: 'workflow-step-1',
+		},
+		[{ data: { id: 'draft', status: 'DRAFT' } }],
+	);
+	assert.deepEqual((await save.execute())[0][0].json, { id: 'draft', status: 'DRAFT' });
+	assert.deepEqual(save.requests[0].request.body, { rule });
+	assert.equal(save.requests[0].request.headers['Idempotency-Key'], 'workflow-step-1');
+});
+
+test('publishing a Bio variant sends separate publication settings and a revision', async () => {
+	const updatedAt = '2026-12-07T10:00:00.000Z';
+	const publish = fixture(
+		{
+			resource: 'bio',
+			operation: 'publication',
+			managementId: 'active-variant',
+			managementRevision: updatedAt,
+			managementBodyJson: '{"published":true}',
+		},
+		[{ data: { id: 'active-variant', published: true } }],
+	);
+	await publish.execute();
+	assert.equal(publish.requests[0].request.url, 'https://dopost.co/api/v1/bio/publication');
+	assert.equal(publish.requests[0].request.method, 'PATCH');
+	assert.deepEqual(publish.requests[0].request.body, {
+		activeBioId: 'active-variant',
+		revision: updatedAt,
+		published: true,
+	});
+});

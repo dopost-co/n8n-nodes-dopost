@@ -10,6 +10,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { executeAdditionalOperation, executeAnalytics } from './additionalOperations';
+import { executeManagementOperation } from './management';
 import { publishPost } from './publishPost';
 import { properties } from './descriptions';
 import {
@@ -29,7 +30,7 @@ export class Dopost implements INodeType {
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Manage social accounts, publish and schedule posts, and read analytics',
+		description: 'Publish posts, manage automations and Bio pages, and read analytics',
 		defaults: { name: 'dopost' },
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
@@ -129,6 +130,8 @@ export class Dopost implements INodeType {
 						'accounts',
 					);
 					if (!returnAll) result = result.slice(0, limit);
+				} else if (resource === 'automation' || resource === 'bio') {
+					result = await executeManagementOperation.call(this, resource, operation, index);
 				} else if (resource === 'analytics') {
 					result = await executeAnalytics.call(this, operation, index, workspaceQuery);
 				} else if (resource === 'post') {

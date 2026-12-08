@@ -15,6 +15,7 @@ export async function dopostRequest(
 	path: string,
 	qs: IDataObject = {},
 	body?: IDataObject,
+	idempotencyKey?: string,
 ): Promise<IDataObject> {
 	const authentication = this.getNodeParameter('authentication', 0) as string;
 	const credential = authentication === 'oAuth2' ? 'dopostOAuth2Api' : 'dopostApi';
@@ -27,6 +28,7 @@ export async function dopostRequest(
 				url: `https://dopost.co/api/v1${path}`,
 				qs,
 				...(body === undefined ? {} : { body }),
+				...(idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : {}),
 				json: true,
 				// Publishing imports external attachments before returning acceptance.
 				timeout:
